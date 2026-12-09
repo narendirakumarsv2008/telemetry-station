@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.env
+
+# Generated logs & plots
+backend/telemetry_log.csv
+backend/plots/
+
+# Vercel local state
+.vercel/
+dashboard/.vercel/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
