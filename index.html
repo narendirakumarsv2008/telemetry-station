@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Team 1 | Smart Weather &amp; High-Altitude Telemetry Station</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Optional MQTT over WebSockets client for live HiveMQ telemetry -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== Mission Control Header ==================== -->
+    <header class="mission-header">
+      <div class="brand-block">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4" />
+            <path d="M4.93 4.93l2.83 2.83" />
+            <path d="M19.07 4.93l-2.83 2.83" />
+            <circle cx="12" cy="12" r="4" />
+            <path d="M2 18h20" />
+            <path d="M5 22h14" />
+          </svg>
+        </div>
+        <div>
+          <p class="eyebrow">Team 1 &bull; Embedded &amp; Aerospace Telemetry</p>
+          <h1>Smart Weather / High-Altitude Telemetry Station</h1>
+        </div>
+      </div>
+
+      <div class="header-meta">
+        <div class="meta-pill">
+          <span>NODE</span>
+          <strong id="node-id">esp32-virtual-01</strong>
+        </div>
+        <div class="meta-pill">
+          <span>PACKETS</span>
+          <strong id="packet-count">0</strong>
+        </div>
+        <div class="meta-pill">
+          <span>LAST RX</span>
+          <strong id="last-rx">--:--:--</strong>
+        </div>
+        <div id="connection-badge" class="status-badge is-connecting" role="status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="connection-text">Initializing</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== Data Source Controls ==================== -->
+    <section class="control-bar" aria-label="Telemetry source controls">
+      <div class="source-switcher">
+        <span class="source-label">Feed Source</span>
+        <button type="button" class="btn is-active" data-mode="mqtt">Live MQTT (HiveMQ)</button>
+        <button type="button" class="btn" data-mode="api">MySQL API Poll</button>
+        <button type="button" class="btn" data-mode="sim">Virtual Flight Sim</button>
+      </div>
+
+      <div class="control-actions">
+        <div id="api-endpoint-group" class="endpoint-group" hidden>
+          <input
+            id="api-url-input"
+            class="input-text"
+            type="url"
+            value="http://localhost:5000/api/telemetry"
+            aria-label="Backend MySQL API endpoint"
+          />
+          <button type="button" id="apply-api-btn" class="btn">Connect</button>
+        </div>
+        <button type="button" id="clear-btn" class="btn btn-subtle">Clear History</button>
+      </div>
+    </section>
+
+    <!-- ==================== Live Sensor KPI Cards ==================== -->
+    <section class="kpi-grid" aria-label="Latest telemetry metrics">
+      <article class="kpi-card kpi-card--temp">
+        <div class="kpi-top">
+          <span class="kpi-title">Temperature</span>
+          <span class="kpi-tag" id="temp-state">DHT22</span>
+        </div>
+        <div class="kpi-reading">
+          <span class="kpi-value" id="val-temp">--.-</span>
+          <span class="kpi-unit">&deg;C</span>
+        </div>
+        <div class="kpi-footer">
+          <span id="delta-temp" class="delta-flat">&Delta; 0.0 &deg;C</span>
+          <span id="range-temp">Min -- / Max --</span>
+        </div>
+      </article>
+
+      <article class="kpi-card kpi-card--pressure">
+        <div class="kpi-top">
+          <span class="kpi-title">Barometric Pressure</span>
+          <span class="kpi-tag" id="pressure-tendency">STEADY</span>
+        </div>
+        <div class="kpi-reading">
+          <span class="kpi-value" id="val-pressure">---.-</span>
+          <span class="kpi-unit">hPa</span>
+        </div>
+        <div class="kpi-footer">
+          <span id="delta-sea-pressure" class="delta-flat">SL &Delta; -- hPa</span>
+          <span id="range-pressure">Min -- / Max --</span>
+        </div>
+      </article>
+
+      <article class="kpi-card kpi-card--humidity">
+        <div class="kpi-top">
+          <span class="kpi-title">Relative Humidity</span>
+          <span class="kpi-tag" id="dewpoint-tag">DP --.- &deg;C</span>
+        </div>
+        <div class="kpi-reading">
+          <span class="kpi-value" id="val-humidity">--.-</span>
+          <span class="kpi-unit">%</span>
+        </div>
+        <div class="kpi-footer">
+          <span id="delta-humidity" class="delta-flat">&Delta; 0.0 %</span>
+          <span id="range-humidity">Min -- / Max --</span>
+        </div>
+      </article>
+
+      <article class="kpi-card kpi-card--altitude">
+        <div class="kpi-top">
+          <span class="kpi-title">Barometric Altitude</span>
+          <span class="kpi-tag" id="flight-phase">STANDBY</span>
+        </div>
+        <div class="kpi-reading">
+          <span class="kpi-value" id="val-altitude">---.-</span>
+          <span class="kpi-unit">m</span>
+        </div>
+        <div class="kpi-footer">
+          <span id="vario-rate" class="delta-flat">V/S 0.0 m/s</span>
+          <span id="apogee-altitude">Apogee -- m</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- ==================== Aerospace & Weather Charts ==================== -->
+    <section class="charts-grid" aria-label="Telemetry trend visualizations">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Aerospace Pressure &ndash; Altitude Profile</h2>
+            <p class="panel-subtitle">Observed flight curve vs. International Standard Atmosphere (ISA) model</p>
+          </div>
+          <div class="chart-legend">
+            <span class="legend-item">
+              <span class="legend-swatch" style="background: #38bdf8;"></span>
+              Telemetry Path
+            </span>
+            <span class="legend-item">
+              <span class="legend-line" style="border-color: #f59e0b;"></span>
+              ISA Standard Curve
+            </span>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="pressure-altitude-canvas"></canvas>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Atmospheric Time-Series Trends</h2>
+            <p class="panel-subtitle">Normalized multi-channel trace over the latest 60 telemetry packets</p>
+          </div>
+          <div class="series-toggles" aria-label="Toggle telemetry chart series">
+            <button type="button" class="chip-toggle is-on" data-series="altitude">
+              <span class="legend-swatch" style="background: #818cf8;"></span>Alt (m)
+            </button>
+            <button type="button" class="chip-toggle is-on" data-series="pressure">
+              <span class="legend-swatch" style="background: #38bdf8;"></span>Press (hPa)
+            </button>
+            <button type="button" class="chip-toggle is-on" data-series="temp">
+              <span class="legend-swatch" style="background: #f59e0b;"></span>Temp (&deg;C)
+            </button>
+            <button type="button" class="chip-toggle is-on" data-series="humidity">
+              <span class="legend-swatch" style="background: #10b981;"></span>Hum (%)
+            </button>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="timeseries-canvas"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <!-- ==================== Packet Log & Data Contract ==================== -->
+    <section class="bottom-grid">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Incoming Telemetry Stream</h2>
+            <p class="panel-subtitle">Most recent validated packets matching the JSON contract</p>
+          </div>
+          <span class="kpi-tag" id="stream-rate">Interval: 2.0 s</span>
+        </div>
+        <div class="table-wrap">
+          <table class="telemetry-table">
+            <thead>
+              <tr>
+                <th>Time (Local)</th>
+                <th>Device ID</th>
+                <th>Temp (&deg;C)</th>
+                <th>Pressure (hPa)</th>
+                <th>Humidity (%)</th>
+                <th>Altitude (m)</th>
+              </tr>
+            </thead>
+            <tbody id="packet-table-body">
+              <tr class="empty-row">
+                <td colspan="6">Waiting for telemetry packets on team1/telemetry/weather&hellip;</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Pipeline &amp; Contract Diagnostics</h2>
+            <p class="panel-subtitle">Broker routing, MySQL table mapping, and live JSON payload</p>
+          </div>
+        </div>
+
+        <div class="diag-list">
+          <div class="diag-item">
+            <div class="diag-label">MQTT Broker (WS)</div>
+            <div class="diag-value">wss://broker.hivemq.com:8884/mqtt</div>
+          </div>
+          <div class="diag-item">
+            <div class="diag-label">MQTT Topic</div>
+            <div class="diag-value">team1/telemetry/weather</div>
+          </div>
+          <div class="diag-item">
+            <div class="diag-label">MySQL Target Table</div>
+            <div class="diag-value">telemetry_station.telemetry_readings</div>
+          </div>
+          <div class="diag-item">
+            <div class="diag-label">Wokwi Node</div>
+            <div class="diag-value">
+              <a href="https://wokwi.com/projects/482829629095101441" target="_blank" rel="noopener noreferrer">
+                wokwi.com/projects/482829629095101441
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <pre class="json-preview" id="latest-json">{
+  "device_id": "esp32-virtual-01",
+  "temp_c": null,
+  "pressure_hpa": null,
+  "humidity_pct": null,
+  "altitude_m": null
+}</pre>
+      </article>
+    </section>
+
+    <footer class="footer-note">
+      Team 1: Embedded &amp; Aerospace &bull; Database Schema &amp; Web Dashboard by Narendra Kumar &bull; ESP32 Firmware by Farhan Ash
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const CONFIG = {
+        mqttWsUrl: "wss://broker.hivemq.com:8884/mqtt",
+        mqttTopic: "team1/telemetry/weather",
+        defaultDeviceId: "esp32-virtual-01",
+        maxHistory: 60,
+        maxTableRows: 10,
+        seaLevelHpa: 1013.25,
+        simIntervalMs: 2000,
+        apiPollIntervalMs: 2000,
+      };
+
+      const state = {
+        mode: "mqtt",
+        history: [],
+        packetCount: 0,
+        mqttClient: null,
+        simTimer: null,
+        apiTimer: null,
+        simElapsedSec: 0,
+        visibleSeries: {
+          altitude: true,
+          pressure: true,
+          temp: true,
+          humidity: true,
+        },
+      };
+
+      const el = {
+        nodeId: document.getElementById("node-id"),
+        packetCount: document.getElementById("packet-count"),
+        lastRx: document.getElementById("last-rx"),
+        badge: document.getElementById("connection-badge"),
+        badgeText: document.getElementById("connection-text"),
+        modeButtons: document.querySelectorAll("[data-mode]"),
+        apiGroup: document.getElementById("api-endpoint-group"),
+        apiUrlInput: document.getElementById("api-url-input"),
+        applyApiBtn: document.getElementById("apply-api-btn"),
+        clearBtn: document.getElementById("clear-btn"),
+        valTemp: document.getElementById("val-temp"),
+        valPressure: document.getElementById("val-pressure"),
+        valHumidity: document.getElementById("val-humidity"),
+        valAltitude: document.getElementById("val-altitude"),
+        deltaTemp: document.getElementById("delta-temp"),
+        deltaSeaPressure: document.getElementById("delta-sea-pressure"),
+        deltaHumidity: document.getElementById("delta-humidity"),
+        varioRate: document.getElementById("vario-rate"),
+        rangeTemp: document.getElementById("range-temp"),
+        rangePressure: document.getElementById("range-pressure"),
+        rangeHumidity: document.getElementById("range-humidity"),
+        apogeeAltitude: document.getElementById("apogee-altitude"),
+        tempState: document.getElementById("temp-state"),
+        pressureTendency: document.getElementById("pressure-tendency"),
+        dewpointTag: document.getElementById("dewpoint-tag"),
+        flightPhase: document.getElementById("flight-phase"),
+        streamRate: document.getElementById("stream-rate"),
+        tableBody: document.getElementById("packet-table-body"),
+        latestJson: document.getElementById("latest-json"),
+        paCanvas: document.getElementById("pressure-altitude-canvas"),
+        tsCanvas: document.getElementById("timeseries-canvas"),
+        seriesToggles: document.querySelectorAll("[data-series]"),
+      };
+
+      function setStatus(variant, label) {
+        el.badge.className = `status-badge ${variant}`;
+        el.badgeText.textContent = label;
+      }
+
+      function computeDewPoint(tempC, humidityPct) {
+        const a = 17.27;
+        const b = 237.7;
+        const rh = Math.max(1, Math.min(100, humidityPct));
+        const gamma = (a * tempC) / (b + tempC) + Math.log(rh / 100);
+        return (b * gamma) / (a - gamma);
+      }
+
+      function isaPressureAtAltitude(altMeters) {
+        const ratio = Math.max(0.05, 1 - altMeters / 44330.0);
+        return CONFIG.seaLevelHpa * Math.pow(ratio, 1 / 0.1903);
+      }
+
+      function validatePacket(raw) {
+        if (!raw || typeof raw !== "object") return null;
+        const temp = Number(raw.temp_c);
+        const pressure = Number(raw.pressure_hpa);
+        const humidity = Number(raw.humidity_pct);
+        const altitude = Number(raw.altitude_m);
+
+        if (
+          !Number.isFinite(temp) ||
+          !Number.isFinite(pressure) ||
+          !Number.isFinite(humidity) ||
+          !Number.isFinite(altitude)
+        ) {
+          return null;
+        }
+
+        const ts = raw.recorded_at ? new Date(raw.recorded_at) : new Date();
+        return {
+          device_id: String(raw.device_id || CONFIG.defaultDeviceId),
+          temp_c: Number(temp.toFixed(1)),
+          pressure_hpa: Number(pressure.toFixed(1)),
+          humidity_pct: Number(humidity.toFixed(1)),
+          altitude_m: Number(altitude.toFixed(1)),
+          receivedAt: Number.isNaN(ts.getTime()) ? new Date() : ts,
+        };
+      }
+
+      function ingestPacket(raw) {
+        const packet = validatePacket(raw);
+        if (!packet) return;
+
+        const prev = state.history[state.history.length - 1] || null;
+        state.history.push(packet);
+        if (state.history.length > CONFIG.maxHistory) {
+          state.history.shift();
+        }
+        state.packetCount += 1;
+
+        updateMetrics(packet, prev);
+        updateTable();
+        drawCharts();
+      }
+
+      function formatSigned(value, decimals = 1, unit = "") {
+        const sign = value > 0 ? "+" : "";
+        return `${sign}${value.toFixed(decimals)}${unit ? " " + unit : ""}`;
+      }
+
+      function deltaClass(value, threshold = 0.05) {
+        if (value > threshold) return "delta-up";
+        if (value < -threshold) return "delta-down";
+        return "delta-flat";
+      }
+
+      function updateMetrics(pkt, prev) {
+        el.nodeId.textContent = pkt.device_id;
+        el.packetCount.textContent = String(state.packetCount);
+        el.lastRx.textContent = pkt.receivedAt.toLocaleTimeString([], { hour12: false });
+
+        el.valTemp.textContent = pkt.temp_c.toFixed(1);
+        el.valPressure.textContent = pkt.pressure_hpa.toFixed(1);
+        el.valHumidity.textContent = pkt.humidity_pct.toFixed(1);
+        el.valAltitude.textContent = pkt.altitude_m.toFixed(1);
+
+        const temps = state.history.map((p) => p.temp_c);
+        const pressures = state.history.map((p) => p.pressure_hpa);
+        const humidities = state.history.map((p) => p.humidity_pct);
+        const altitudes = state.history.map((p) => p.altitude_m);
+
+        el.rangeTemp.textContent = `Min ${Math.min(...temps).toFixed(1)} / Max ${Math.max(...temps).toFixed(1)}`;
+        el.rangePressure.textContent = `Min ${Math.min(...pressures).toFixed(1)} / Max ${Math.max(...pressures).toFixed(1)}`;
+        el.rangeHumidity.textContent = `Min ${Math.min(...humidities).toFixed(1)} / Max ${Math.max(...humidities).toFixed(1)}`;
+        el.apogeeAltitude.textContent = `Apogee ${Math.max(...altitudes).toFixed(1)} m`;
+
+        const dewPoint = computeDewPoint(pkt.temp_c, pkt.humidity_pct);
+        el.dewpointTag.textContent = `DP ${dewPoint.toFixed(1)} °C`;
+
+        const seaDelta = pkt.pressure_hpa - CONFIG.seaLevelHpa;
+        el.deltaSeaPressure.textContent = `SL Δ ${formatSigned(seaDelta, 1, "hPa")}`;
+        el.deltaSeaPressure.className = deltaClass(seaDelta, 0.2);
+
+        if (pkt.temp_c <= 0) {
+          el.tempState.textContent = "SUB-ZERO";
+        } else if (pkt.temp_c >= 35) {
+          el.tempState.textContent = "HIGH HEAT";
+        } else {
+          el.tempState.textContent = "NOMINAL";
+        }
+
+        if (prev) {
+          const dt = Math.max(0.5, (pkt.receivedAt - prev.receivedAt) / 1000);
+          const dTemp = pkt.temp_c - prev.temp_c;
+          const dHum = pkt.humidity_pct - prev.humidity_pct;
+          const dPress = pkt.pressure_hpa - prev.pressure_hpa;
+          const vario = (pkt.altitude_m - prev.altitude_m) / dt;
+
+          el.deltaTemp.textContent = `Δ ${formatSigned(dTemp, 1, "°C")}`;
+          el.deltaTemp.className = deltaClass(dTemp, 0.05);
+
+          el.deltaHumidity.textContent = `Δ ${formatSigned(dHum, 1, "%")}`;
+          el.deltaHumidity.className = deltaClass(dHum, 0.05);
+
+          el.varioRate.textContent = `V/S ${formatSigned(vario, 2, "m/s")}`;
+          el.varioRate.className = deltaClass(vario, 0.1);
+
+          el.streamRate.textContent = `Interval: ${dt.toFixed(1)} s`;
+
+          if (dPress > 0.15) {
+            el.pressureTendency.textContent = "RISING";
+          } else if (dPress < -0.15) {
+            el.pressureTendency.textContent = "FALLING";
+          } else {
+            el.pressureTendency.textContent = "STEADY";
+          }
+
+          if (vario > 0.25) {
+            el.flightPhase.textContent = "ASCENT";
+          } else if (vario < -0.25) {
+            el.flightPhase.textContent = "DESCENT";
+          } else if (pkt.altitude_m < 15) {
+            el.flightPhase.textContent = "GROUND";
+          } else {
+            el.flightPhase.textContent = "CRUISE";
+          }
+        }
+
+        el.latestJson.textContent = JSON.stringify(
+          {
+            device_id: pkt.device_id,
+            temp_c: pkt.temp_c,
+            pressure_hpa: pkt.pressure_hpa,
+            humidity_pct: pkt.humidity_pct,
+            altitude_m: pkt.altitude_m,
+          },
+          null,
+          2
+        );
+      }
+
+      function updateTable() {
+        if (state.history.length === 0) {
+          el.tableBody.innerHTML = `
+            <tr class="empty-row">
+              <td colspan="6">Waiting for telemetry packets on ${CONFIG.mqttTopic}&hellip;</td>
+            </tr>`;
+          return;
+        }
+
+        const recent = state.history.slice(-CONFIG.maxTableRows).reverse();
+        el.tableBody.innerHTML = recent
+          .map(
+            (pkt) => `
+              <tr>
+                <td>${pkt.receivedAt.toLocaleTimeString([], { hour12: false })}</td>
+                <td>${escapeHtml(pkt.device_id)}</td>
+                <td>${pkt.temp_c.toFixed(1)}</td>
+                <td>${pkt.pressure_hpa.toFixed(1)}</td>
+                <td>${pkt.humidity_pct.toFixed(1)}</td>
+                <td>${pkt.altitude_m.toFixed(1)}</td>
+              </tr>`
+          )
+          .join("");
+      }
+
+      function escapeHtml(str) {
+        return str
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      /* ---------- Canvas Drawing Helpers (Zero External Dependencies) ---------- */
+      function prepareCanvas(canvas) {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const width = Math.max(300, Math.floor(rect.width));
+        const height = Math.max(220, Math.floor(rect.height));
+        if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+          canvas.width = width * dpr;
+          canvas.height = height * dpr;
+        }
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        return { ctx, width, height };
+      }
+
+      function drawPressureAltitudeChart() {
+        const { ctx, width, height } = prepareCanvas(el.paCanvas);
+        const pad = { top: 20, right: 24, bottom: 40, left: 58 };
+        const plotW = width - pad.left - pad.right;
+        const plotH = height - pad.top - pad.bottom;
+
+        const maxObservedAlt = state.history.length
+          ? Math.max(1400, ...state.history.map((p) => p.altitude_m * 1.1))
+          : 1400;
+        const minPress = Math.min(
+          850,
+          ...(state.history.length ? state.history.map((p) => p.pressure_hpa - 10) : [850])
+        );
+        const maxPress = Math.max(
+          1020,
+          ...(state.history.length ? state.history.map((p) => p.pressure_hpa + 5) : [1020])
+        );
+
+        const xForAlt = (alt) => pad.left + (alt / maxObservedAlt) * plotW;
+        const yForPress = (p) =>
+          pad.top + ((maxPress - p) / Math.max(1, maxPress - minPress)) * plotH;
+
+        // Grid lines and axis labels
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "11px monospace";
+        ctx.lineWidth = 1;
+
+        for (let i = 0; i <= 4; i += 1) {
+          const pVal = minPress + ((maxPress - minPress) * i) / 4;
+          const y = yForPress(pVal);
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(pad.left + plotW, y);
+          ctx.stroke();
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pVal.toFixed(0), pad.left - 8, y);
+        }
+
+        for (let i = 0; i <= 4; i += 1) {
+          const aVal = (maxObservedAlt * i) / 4;
+          const x = xForAlt(aVal);
+          ctx.beginPath();
+          ctx.moveTo(x, pad.top);
+          ctx.lineTo(x, pad.top + plotH);
+          ctx.stroke();
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText(`${aVal.toFixed(0)}m`, x, pad.top + plotH + 8);
+        }
+
+        // Axis titles
+        ctx.fillStyle = "#64748b";
+        ctx.textAlign = "center";
+        ctx.fillText("Altitude (m)", pad.left + plotW / 2, height - 14);
+        ctx.save();
+        ctx.translate(14, pad.top + plotH / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText("Pressure (hPa)", 0, 0);
+        ctx.restore();
+
+        // ISA Standard Atmosphere Reference Curve
+        ctx.save();
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        const steps = 40;
+        for (let i = 0; i <= steps; i += 1) {
+          const alt = (maxObservedAlt * i) / steps;
+          const isaP = isaPressureAtAltitude(alt);
+          const x = xForAlt(alt);
+          const y = yForPress(isaP);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Live telemetry path
+        if (state.history.length > 0) {
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          state.history.forEach((pkt, idx) => {
+            const x = xForAlt(pkt.altitude_m);
+            const y = yForPress(pkt.pressure_hpa);
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+
+          // Current position reticle
+          const latest = state.history[state.history.length - 1];
+          const lx = xForAlt(latest.altitude_m);
+          const ly = yForPress(latest.pressure_hpa);
+
+          ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+          ctx.beginPath();
+          ctx.arc(lx, ly, 9, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#38bdf8";
+          ctx.beginPath();
+          ctx.arc(lx, ly, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Awaiting telemetry to plot flight trajectory", pad.left + plotW / 2, pad.top + plotH / 2);
+        }
+      }
+
+      function drawTimeSeriesChart() {
+        const { ctx, width, height } = prepareCanvas(el.tsCanvas);
+        const pad = { top: 20, right: 20, bottom: 34, left: 46 };
+        const plotW = width - pad.left - pad.right;
+        const plotH = height - pad.top - pad.bottom;
+
+        // Background grid (0%..100% normalized range)
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "11px monospace";
+        ctx.lineWidth = 1;
+
+        for (let i = 0; i <= 4; i += 1) {
+          const y = pad.top + (plotH * i) / 4;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(pad.left + plotW, y);
+          ctx.stroke();
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`${100 - i * 25}%`, pad.left - 8, y);
+        }
+
+        if (state.history.length < 2) {
+          ctx.fillStyle = "#64748b";
+          ctx.font = "12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Collecting packets for time-series trace...", pad.left + plotW / 2, pad.top + plotH / 2);
+          return;
+        }
+
+        const seriesDefs = [
+          { key: "altitude", field: "altitude_m", color: "#818cf8", min: 0, max: 1400 },
+          { key: "pressure", field: "pressure_hpa", color: "#38bdf8", min: 850, max: 1020 },
+          { key: "temp", field: "temp_c", color: "#f59e0b", min: -20, max: 50 },
+          { key: "humidity", field: "humidity_pct", color: "#10b981", min: 0, max: 100 },
+        ];
+
+        const n = state.history.length;
+        const xForIndex = (idx) => pad.left + (idx / Math.max(1, n - 1)) * plotW;
+
+        seriesDefs.forEach((s) => {
+          if (!state.visibleSeries[s.key]) return;
+          const values = state.history.map((p) => p[s.field]);
+          const lo = Math.min(s.min, ...values);
+          const hi = Math.max(s.max, ...values);
+          const span = Math.max(1, hi - lo);
+
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          state.history.forEach((pkt, idx) => {
+            const norm = (pkt[s.field] - lo) / span;
+            const x = xForIndex(idx);
+            const y = pad.top + (1 - norm) * plotH;
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        });
+
+        // Timestamp ticks (start, mid, latest)
+        const tickIndices = [0, Math.floor((n - 1) / 2), n - 1];
+        ctx.fillStyle = "#94a3b8";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        tickIndices.forEach((idx) => {
+          const tLabel = state.history[idx].receivedAt.toLocaleTimeString([], { hour12: false });
+          ctx.fillText(tLabel, xForIndex(idx), pad.top + plotH + 10);
+        });
+      }
+
+      function drawCharts() {
+        drawPressureAltitudeChart();
+        drawTimeSeriesChart();
+      }
+
+      /* ---------- Feed Transports: MQTT / MySQL API / Virtual Sim ---------- */
+      function stopAllFeeds() {
+        if (state.mqttClient) {
+          try {
+            state.mqttClient.end(true);
+          } catch (_) {
+            // ignore disconnect errors
+          }
+          state.mqttClient = null;
+        }
+        if (state.simTimer) {
+          clearInterval(state.simTimer);
+          state.simTimer = null;
+        }
+        if (state.apiTimer) {
+          clearInterval(state.apiTimer);
+          state.apiTimer = null;
+        }
+      }
+
+      function startMqttFeed() {
+        stopAllFeeds();
+        if (typeof window.mqtt === "undefined") {
+          setStatus("is-offline", "MQTT Lib Offline");
+          return;
+        }
+
+        setStatus("is-connecting", "Connecting MQTT");
+        const clientId = `team1-dashboard-${Math.random().toString(16).slice(2, 8)}`;
+        const client = window.mqtt.connect(CONFIG.mqttWsUrl, {
+          clientId,
+          clean: true,
+          reconnectPeriod: 4000,
+          connectTimeout: 8000,
+        });
+
+        state.mqttClient = client;
+
+        client.on("connect", () => {
+          client.subscribe(CONFIG.mqttTopic, (err) => {
+            if (err) {
+              setStatus("is-offline", "Subscribe Error");
+            } else {
+              setStatus("is-live", "Live MQTT");
+            }
+          });
+        });
+
+        client.on("message", (_topic, payload) => {
+          try {
+            const parsed = JSON.parse(payload.toString());
+            ingestPacket(parsed);
+          } catch (_) {
+            // ignore malformed frames
+          }
+        });
+
+        client.on("reconnect", () => setStatus("is-connecting", "Reconnecting"));
+        client.on("error", () => setStatus("is-offline", "Broker Error"));
+      }
+
+      async function pollApiOnce() {
+        const url = el.apiUrlInput.value.trim();
+        if (!url) return;
+        try {
+          const resp = await fetch(url, { cache: "no-store" });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          const records = Array.isArray(data) ? data : [data];
+          if (records.length > 0) {
+            if (state.history.length === 0 && records.length > 1) {
+              records.slice(-CONFIG.maxHistory).forEach(ingestPacket);
+            } else {
+              ingestPacket(records[records.length - 1]);
+            }
+          }
+          setStatus("is-live", "MySQL API Live");
+        } catch (_) {
+          setStatus("is-offline", "API Unreachable");
+        }
+      }
+
+      function startApiFeed() {
+        stopAllFeeds();
+        setStatus("is-connecting", "Polling API");
+        pollApiOnce();
+        state.apiTimer = setInterval(pollApiOnce, CONFIG.apiPollIntervalMs);
+      }
+
+      function emitSimulatedPacket() {
+        // Mirrors Farhan's firmware/sketch.ino pressure & altitude curve
+        state.simElapsedSec += CONFIG.simIntervalMs / 1000;
+        const t = state.simElapsedSec;
+        const pressure = 1013.25 - 150.0 * (0.5 - 0.5 * Math.cos(t * 0.01));
+        const altitude = 44330.0 * (1.0 - Math.pow(pressure / 1013.25, 0.1903));
+        const temp = 24.5 - (altitude / 1000.0) * 6.5 + Math.sin(t * 0.05) * 0.4;
+        const humidity = 62.0 - (altitude / 1350.0) * 18.0 + Math.cos(t * 0.04) * 1.2;
+
+        ingestPacket({
+          device_id: CONFIG.defaultDeviceId,
+          temp_c: Number(temp.toFixed(1)),
+          pressure_hpa: Number(pressure.toFixed(1)),
+          humidity_pct: Number(Math.max(0, Math.min(100, humidity)).toFixed(1)),
+          altitude_m: Number(altitude.toFixed(1)),
+        });
+      }
+
+      function startSimFeed() {
+        stopAllFeeds();
+        setStatus("is-sim", "Virtual Flight Sim");
+        emitSimulatedPacket();
+        state.simTimer = setInterval(emitSimulatedPacket, CONFIG.simIntervalMs);
+      }
+
+      function switchMode(mode) {
+        state.mode = mode;
+        el.modeButtons.forEach((btn) => {
+          btn.classList.toggle("is-active", btn.dataset.mode === mode);
+        });
+        el.apiGroup.hidden = mode !== "api";
+
+        if (mode === "mqtt") startMqttFeed();
+        else if (mode === "api") startApiFeed();
+        else startSimFeed();
+      }
+
+      /* ---------- Event Wiring ---------- */
+      el.modeButtons.forEach((btn) => {
+        btn.addEventListener("click", () => switchMode(btn.dataset.mode));
+      });
+
+      el.applyApiBtn.addEventListener("click", () => {
+        if (state.mode === "api") startApiFeed();
+      });
+
+      el.clearBtn.addEventListener("click", () => {
+        state.history = [];
+        state.packetCount = 0;
+        state.simElapsedSec = 0;
+        el.packetCount.textContent = "0";
+        el.lastRx.textContent = "--:--:--";
+        updateTable();
+        drawCharts();
+      });
+
+      el.seriesToggles.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.dataset.series;
+          state.visibleSeries[key] = !state.visibleSeries[key];
+          btn.classList.toggle("is-on", state.visibleSeries[key]);
+          drawTimeSeriesChart();
+        });
+      });
+
+      window.addEventListener("resize", drawCharts);
+
+      window.addEventListener("DOMContentLoaded", () => {
+        drawCharts();
+        switchMode("mqtt");
+      });
+    })();
+  </script>
+</body>
+</html>
